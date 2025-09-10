@@ -1,6 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:kiosk_mode/kiosk_mode.dart';
+import 'dart:convert';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:flutter/services.dart';
+import 'contacts_page.dart';
 
 void main() {
   runApp(SOSApp());
@@ -24,6 +28,42 @@ class SOSApp extends StatelessWidget {
 class SOSHomePage extends StatelessWidget {
   const SOSHomePage({super.key});
 
+  static const platform = MethodChannel('com.example.sos/sms');
+
+  Future<void> _sendSOSMessages(List<EmergencyContact> contacts) async {
+    String message = "Emergency! This is an SOS alert. I need help.";
+    
+    print("DEBUG: Starting to send SOS messages to ${contacts.length} contacts");
+
+    for (var contact in contacts) {
+      String phoneNumber = contact.phoneNumber;
+      
+      // Clean the phone number (remove spaces, dashes, etc.)
+      phoneNumber = phoneNumber.replaceAll(RegExp(r'[^\d+]'), '');
+      
+      print("DEBUG: Attempting to send SMS to: $phoneNumber");
+      
+      try {
+        // Send SMS using native Android code
+        final bool result = await platform.invokeMethod('sendSMS', {
+          'phoneNumber': phoneNumber,
+          'message': message,
+        });
+        
+        if (result) {
+          print("SMS sent successfully to: $phoneNumber");
+        } else {
+          print("SMS failed to send to: $phoneNumber");
+        }
+      } catch (e) {
+        print("Error sending SMS to $phoneNumber: $e");
+      }
+      
+      // Add a small delay between messages
+      await Future.delayed(Duration(milliseconds: 500));
+    }
+  }
+
   void _showConfirmDialog(BuildContext context) {
     showDialog(
       context: context,
@@ -31,7 +71,7 @@ class SOSHomePage extends StatelessWidget {
       builder: (BuildContext context) {
         return AlertDialog(
           title: Text("Confirm SOS"),
-          content: Text("Are you sure you want to trigger SOS?"),
+          content: Text("Are you sure you want to trigger SOS? This will send emergency messages to your contacts."),
           actions: [
             TextButton(
               child: Text("Cancel"),
@@ -41,14 +81,42 @@ class SOSHomePage extends StatelessWidget {
               style: ElevatedButton.styleFrom(
                 backgroundColor: Colors.red,
               ),
-              onPressed: () {
+              onPressed: () async {
                 Navigator.pop(context); // close dialog
+
+                // Navigate to SOS Active Page first
                 Navigator.pushReplacement(
                   context,
                   MaterialPageRoute(builder: (_) => SOSActivePage()),
                 );
+
+                // Then send SMS messages in the background
+                try {
+                  final prefs = await SharedPreferences.getInstance();
+                  final contactsJson = prefs.getStringList('emergency_contacts') ?? [];
+                  
+                  List<EmergencyContact> emergencyContacts = [];
+                  for (String contactJson in contactsJson) {
+                    try {
+                      final contactMap = jsonDecode(contactJson);
+                      final contact = EmergencyContact.fromJson(contactMap);
+                      emergencyContacts.add(contact);
+                    } catch (e) {
+                      print("Error parsing contact: $e");
+                      // Skip this contact if it can't be parsed
+                    }
+                  }
+
+                  if (emergencyContacts.isNotEmpty) {
+                    await _sendSOSMessages(emergencyContacts);
+                  } else {
+                    print("DEBUG: No emergency contacts found");
+                  }
+                } catch (e) {
+                  print("Error loading contacts: $e");
+                }
               },
-              child: Text("Confirm"),
+              child: Text("Yes, Send SOS"),
             ),
           ],
         );
@@ -59,7 +127,21 @@ class SOSHomePage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text("SOS App"), centerTitle: true),
+      appBar: AppBar(
+        title: Text("SOS App"), 
+        centerTitle: true,
+        actions: [
+          IconButton(
+            icon: Icon(Icons.contacts),
+            onPressed: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(builder: (context) => ContactsPage()),
+              );
+            },
+          ),
+        ],
+      ),
       body: Center(
         child: ElevatedButton(
           onPressed: () => _showConfirmDialog(context),
